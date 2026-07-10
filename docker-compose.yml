@@ -1,0 +1,74 @@
+# Local development infrastructure for the Enterprise URL Shortener.
+#
+# Default (API on host):
+#   docker compose up -d
+#   cd api && cp .env.example .env && npm install && npm run start:dev
+#
+# Full stack in Docker:
+#   docker compose --profile full up -d --build
+#
+# Postgres/Redis credentials and ports must stay aligned with api/.env.example.
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    container_name: urlshort-postgres
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: urlshort
+      POSTGRES_PASSWORD: urlshort
+      POSTGRES_DB: urlshortener
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U urlshort -d urlshortener"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  redis:
+    image: redis:7-alpine
+    container_name: urlshort-redis
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
+    healthcheck:
+      test: ["CMD", "redis-cli", "ping"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  # Optional: run the API inside Compose instead of npm run start:dev
+  api:
+    profiles: ["full"]
+    build:
+      context: ./api
+      dockerfile: Dockerfile
+    container_name: urlshort-api
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+    env_file:
+      - ./api/.env
+    environment:
+      # Override host-oriented .env values for the Docker network
+      NODE_ENV: production
+      DATABASE_URL: postgresql://urlshort:urlshort@postgres:5432/urlshortener?schema=public
+      REDIS_HOST: redis
+      REDIS_PORT: "6379"
+      REDIS_PASSWORD: ""
+      REDIS_URL: redis://redis:6379
+      APP_URL: http://localhost:3000
+    ports:
+      - "3000:3000"
+
+volumes:
+  postgres_data:
+  redis_data:

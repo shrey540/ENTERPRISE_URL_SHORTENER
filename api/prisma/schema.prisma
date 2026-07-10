@@ -1,0 +1,236 @@
+// DATABASE_URL is loaded from api/.env (see api/.env.example).
+// Local default: postgresql://urlshort:urlshort@localhost:5432/urlshortener?schema=public
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+enum GlobalRole {
+  USER
+  PREMIUM
+  SYSTEM_ADMIN
+}
+
+enum WorkspaceRole {
+  MEMBER
+  ADMIN
+  OWNER
+}
+
+enum MembershipStatus {
+  ACTIVE
+  INVITED
+  REMOVED
+}
+
+model User {
+  id           String     @id @default(cuid())
+  email        String     @unique
+  passwordHash String
+  displayName  String
+  role         GlobalRole @default(USER)
+  isActive     Boolean    @default(true)
+  createdAt    DateTime   @default(now())
+  updatedAt    DateTime   @updatedAt
+
+  refreshTokens RefreshToken[]
+  apiKeys       ApiKey[]
+  memberships   Membership[]
+  ownedWorkspaces Workspace[] @relation("WorkspaceOwner")
+  shortUrls     ShortUrl[]    @relation("UrlCreator")
+  auditLogs     AuditLog[]
+
+  @@index([email])
+  @@map("users")
+}
+
+model RefreshToken {
+  id        String    @id @default(cuid())
+  userId    String
+  tokenHash String    @unique
+  expiresAt DateTime
+  revokedAt DateTime?
+  createdAt DateTime  @default(now())
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@map("refresh_tokens")
+}
+
+model Workspace {
+  id          String   @id @default(cuid())
+  name        String
+  slug        String   @unique
+  ownerId     String
+  isActive    Boolean  @default(true)
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  owner       User         @relation("WorkspaceOwner", fields: [ownerId], references: [id])
+  memberships Membership[]
+  shortUrls   ShortUrl[]
+  apiKeys     ApiKey[]
+
+  @@index([ownerId])
+  @@map("workspaces")
+}
+
+model Membership {
+  id          String           @id @default(cuid())
+  workspaceId String
+  userId      String
+  role        WorkspaceRole    @default(MEMBER)
+  status      MembershipStatus @default(ACTIVE)
+  createdAt   DateTime         @default(now())
+  updatedAt   DateTime         @updatedAt
+
+  workspace Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  user      User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+  @@map("memberships")
+}
+
+model ShortUrl {
+  id              String    @id @default(cuid())
+  alias           String    @unique
+  destinationUrl  String
+  title           String?
+  description     String?
+  creatorId       String
+  workspaceId     String?
+  isEnabled       Boolean   @default(true)
+  passwordHash    String?
+  expiresAt       DateTime?
+  clickCount      Int       @default(0)
+  deletedAt       DateTime?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+
+  creator         User            @relation("UrlCreator", fields: [creatorId], references: [id])
+  workspace       Workspace?      @relation(fields: [workspaceId], references: [id])
+  tags            UrlTag[]
+  folderId        String?
+  folder          Folder?         @relation(fields: [folderId], references: [id])
+  redirectEvents  RedirectEvent[]
+  dailyAnalytics  DailyAnalytics[]
+
+  @@index([creatorId])
+  @@index([workspaceId])
+  @@index([deletedAt])
+  @@index([expiresAt])
+  @@map("short_urls")
+}
+
+model Folder {
+  id          String   @id @default(cuid())
+  name        String
+  workspaceId String?
+  ownerId     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  shortUrls ShortUrl[]
+
+  @@index([ownerId])
+  @@index([workspaceId])
+  @@map("folders")
+}
+
+model Tag {
+  id          String   @id @default(cuid())
+  name        String
+  ownerId     String
+  workspaceId String?
+  createdAt   DateTime @default(now())
+
+  urls UrlTag[]
+
+  @@index([ownerId, name])
+  @@map("tags")
+}
+
+model UrlTag {
+  shortUrlId String
+  tagId      String
+
+  shortUrl ShortUrl @relation(fields: [shortUrlId], references: [id], onDelete: Cascade)
+  tag      Tag      @relation(fields: [tagId], references: [id], onDelete: Cascade)
+
+  @@id([shortUrlId, tagId])
+  @@map("url_tags")
+}
+
+model RedirectEvent {
+  id          String   @id @default(cuid())
+  shortUrlId  String
+  alias       String
+  occurredAt  DateTime @default(now())
+  ipHash      String?
+  userAgent   String?
+  referrer    String?
+  country     String?
+
+  shortUrl ShortUrl @relation(fields: [shortUrlId], references: [id], onDelete: Cascade)
+
+  @@index([shortUrlId, occurredAt])
+  @@index([occurredAt])
+  @@map("redirect_events")
+}
+
+model DailyAnalytics {
+  id         String   @id @default(cuid())
+  shortUrlId String
+  date       DateTime @db.Date
+  clicks     Int      @default(0)
+
+  shortUrl ShortUrl @relation(fields: [shortUrlId], references: [id], onDelete: Cascade)
+
+  @@unique([shortUrlId, date])
+  @@index([date])
+  @@map("daily_analytics")
+}
+
+model ApiKey {
+  id         String    @id @default(cuid())
+  name       String
+  keyPrefix  String
+  keyHash    String    @unique
+  userId     String
+  workspaceId String?
+  lastUsedAt DateTime?
+  revokedAt  DateTime?
+  expiresAt  DateTime?
+  createdAt  DateTime  @default(now())
+
+  user      User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+  workspace Workspace? @relation(fields: [workspaceId], references: [id])
+
+  @@index([userId])
+  @@index([keyPrefix])
+  @@map("api_keys")
+}
+
+model AuditLog {
+  id         String   @id @default(cuid())
+  actorId    String?
+  action     String
+  resource   String
+  resourceId String?
+  metadata   Json?
+  ipAddress  String?
+  createdAt  DateTime @default(now())
+
+  actor User? @relation(fields: [actorId], references: [id], onDelete: SetNull)
+
+  @@index([actorId])
+  @@index([action])
+  @@index([createdAt])
+  @@map("audit_logs")
+}
